@@ -61,7 +61,7 @@ function encodeBiliSegItem({ id = 0, progress, mode, color = 16777215, content }
   return [...encodeVarint((1 << 3) | 2), ...encodeVarint(elem.length), ...elem];
 }
 
-test('Lite 与 Full 双引擎覆盖全部 34 个可导出格式及 jiongciyuan/dongmanguo 格式', async () => {
+test('Lite 与 Full 双引擎覆盖全部 34 个可导出格式及 jcy/dongmanguo 格式', async () => {
   const sample = {
     comments: [
       { cid: 101, p: '1.5,1,16777215,uid-a', m: '普通弹幕', color_v2: '16777215,255' },
@@ -70,13 +70,43 @@ test('Lite 与 Full 双引擎覆盖全部 34 个可导出格式及 jiongciyuan/d
     ],
   };
 
-  for (const format of ['xml', 'ass', 'generic.ass', 'jiongciyuan.json', 'dongmanguo.json', ...danAnyFormatCatalog.map(i => i.format)]) {
+  for (const format of ['xml', 'ass', 'generic.ass', 'jcy.json', 'dongmanguo.json', ...danAnyFormatCatalog.map(i => i.format)]) {
     const lite = await convertDanAny(sample, format, {}, { mode: 'lite' });
     const full = await convertDanAny(sample, format, {}, { mode: 'full' });
     assert.notEqual(lite, null, `lite ${format} 不应为 null`);
     assert.notEqual(full, null, `full ${format} 不应为 null`);
     assert.equal(lite.type, full.type, format);
   }
+});
+
+test('ASS_TOP_AREA 与 ASS_BOTTOM_IGNORE_RESERVE 在 Lite 和 Full 一致生效', async () => {
+  const comments = Array.from({ length: 22 }, (_, index) => ({
+    cid: index + 1, p: '1,5,16777215,u', m: `顶部${index}`,
+  }));
+  comments.push({ cid: 99, p: '1,4,16777215,u', m: '底部' });
+  for (const mode of ['lite', 'full']) {
+    const baseline = await convertDanAny({ comments }, 'ass', {}, { mode });
+    const custom = await convertDanAny({ comments }, 'ass', {
+      assTopArea: '20',
+      assBottomIgnoreReserve: true,
+    }, { mode });
+    const topLines = text => text.data.split('\n').filter(line => line.startsWith('Dialogue:') && line.includes('顶部'));
+    const bottomPos = text => text.data.split('\n').find(line => line.startsWith('Dialogue:') && line.includes('底部'))
+      .match(/\\an2\\pos\([^)]*\)/)[0];
+    assert.ok(topLines(custom).length < topLines(baseline).length, `${mode} 顶部行数应受 top_area 限制`);
+    assert.equal(bottomPos(baseline), '\\an2\\pos(960,1020)');
+    assert.equal(bottomPos(custom), '\\an2\\pos(960,1080)');
+    assert.equal((await convertDanAny({ comments }, 'ass', { assTopArea: '0' }, { mode })).data, baseline.data);
+    assert.equal((await convertDanAny({ comments }, 'ass', { assTopArea: '101', assBottomIgnoreReserve: 'maybe' }, { mode })).data, baseline.data);
+  }
+  assert.notEqual(
+    buildFormatCacheKey('ass', { assTopArea: '20' }),
+    buildFormatCacheKey('ass', { assTopArea: '0' })
+  );
+  assert.notEqual(
+    buildFormatCacheKey('ass', { assBottomIgnoreReserve: true }),
+    buildFormatCacheKey('ass', { assBottomIgnoreReserve: false })
+  );
 });
 
 test('Lite 与 Full 导出对不支持 embed_mode 的格式忽略元数据模式', async () => {
@@ -291,6 +321,7 @@ test('双线全链路（JSON 源）：先轻量解析输出并写 lite 缓存，
     COMMENT_CACHE_MIN_COUNT: '0',
     CONVERT_COLOR: 'default',
     LOCAL_CACHE_ENABLED: 'false',
+    DAN_ANY_MODE: 'auto',
   };
 
   const waitedPromises = [];
@@ -374,6 +405,7 @@ test('双线全链路（二进制 bili-pb 源 + 链接偏移）：前台轻量�
     COMMENT_CACHE_MIN_COUNT: '0',
     CONVERT_COLOR: 'default',
     LOCAL_CACHE_ENABLED: 'false',
+    DAN_ANY_MODE: 'auto',
   };
 
   const firstRes = await handleRequestWithTrace(
@@ -423,6 +455,7 @@ test('双线格式导出：首次 XML 走轻量极速输出，后台同步升级
     COMMENT_CACHE_MIN_COUNT: '0',
     CONVERT_COLOR: 'default',
     LOCAL_CACHE_ENABLED: 'false',
+    DAN_ANY_MODE: 'auto',
   };
 
   const firstXmlRes = await handleRequestWithTrace(
@@ -568,6 +601,24 @@ test('selectDanAnyBackend 依据 benchmark 按引擎、操作类型、载体与�
   }
 });
 
+test('DAN_ANY_MODE 未设置时默认 Lite，高配宿主也不自动升级，显式配置仍生效', () => {
+  const high = { tier: 'high', memoryLimitMB: 8192, heapLimitMB: 8192, cpuCount: 8, runtime: 'node' };
+  try {
+    Globals.init({});
+    assert.equal(Globals.envs.danAnyMode, 'lite');
+    assert.equal(resolveEffectiveDanAnyMode(undefined, high), 'lite');
+    for (const [mode, expected] of [['auto', 'dual'], ['full', 'full'], ['dual', 'dual'], ['lite', 'lite']]) {
+      Globals.init({ DAN_ANY_MODE: mode });
+      assert.equal(Globals.envs.danAnyMode, mode);
+      assert.equal(resolveEffectiveDanAnyMode(undefined, high), expected);
+    }
+    Globals.init({ DAN_ANY_MODE: '' });
+    assert.equal(Globals.envs.danAnyMode, 'lite');
+  } finally {
+    resetSearchState();
+  }
+});
+
 test('前端开放配置项 DAN_ANY_MODE / DAN_ANY_BACKEND / DAN_ANY_NATIVE_DOWNGRADE / DAN_ANY_EXPORT_EMBED / COMMENT_CACHE_PERSIST 正确生效', async context => {
   resetSearchState();
   clearPendingDanAnyUpgrades();
@@ -589,7 +640,7 @@ test('前端开放配置项 DAN_ANY_MODE / DAN_ANY_BACKEND / DAN_ANY_NATIVE_DOWN
     DAN_ANY_NATIVE_DOWNGRADE: 'invalid',
     DAN_ANY_EXPORT_EMBED: 'invalid',
   });
-  assert.equal(Globals.envs.danAnyMode, 'auto');
+  assert.equal(Globals.envs.danAnyMode, 'lite');
   assert.equal(Globals.envs.danAnyBackend, 'auto');
   assert.equal(Globals.envs.danAnyNativeDowngrade, 'raw_text');
   assert.equal(Globals.envs.danAnyExportEmbed, 'default');
@@ -637,6 +688,23 @@ test('前端开放配置项 DAN_ANY_MODE / DAN_ANY_BACKEND / DAN_ANY_NATIVE_DOWN
   assert.equal(liteBody.comments[0].p, '6.50,1,65280,[maiduidui]');
   await waitForPendingDanAnyUpgrades();
   assert.equal(getCommentCacheEntry(resolveCommentCacheKey(liteUrl))?.tier, 'lite');
+
+  // 高配环境未显式指定模式，也必须保持 Lite，不能排队后台 Full 升级。
+  const defaultUrl = 'https://www.mddcloud.com.cn/detail/mode-default-1';
+  setHostResourceProfileForTest({ tier: 'high', memoryLimitMB: 8192, heapLimitMB: 8192, cpuCount: 8, runtime: 'node' });
+  try {
+    const defaultRes = await handleRequestWithTrace(
+      new MockRequest(`${urlPrefix}/api/v2/comment?url=${encodeURIComponent(defaultUrl)}&format=json`),
+      { LOG_LEVEL: 'error', RATE_LIMIT_MAX_REQUESTS: '0', COMMENT_CACHE_MIN_COUNT: '0', LOCAL_CACHE_ENABLED: 'false', CONVERT_COLOR: 'default' },
+      'node',
+      'mode-ip',
+    );
+    assert.equal((await defaultRes.json()).comments[0].p, '6.50,1,65280,[maiduidui]');
+    await waitForPendingDanAnyUpgrades();
+    assert.equal(getCommentCacheEntry(resolveCommentCacheKey(defaultUrl))?.tier, 'lite');
+  } finally {
+    setHostResourceProfileForTest(null);
+  }
 
   const fullUrl = 'https://www.mddcloud.com.cn/detail/mode-full-1';
   const fullRes = await handleRequestWithTrace(

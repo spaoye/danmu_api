@@ -440,13 +440,13 @@ function confirmDeploySystem() {
                 const deployPlatform = config.envs.deployPlatform || 'node';
                 addLog(\`检测到部署平台: \${deployPlatform}\`, 'info');
 
-                if (deployPlatform.toLowerCase() === 'node') {
-                    // Node部署不需要重新部署
+                if (['node', 'loon'].includes(deployPlatform.toLowerCase())) {
+                    // Node / Loon 部署不需要重新部署（配置已即时生效）
                     setTimeout(() => {
                         hideLoading();
                         addLog('===== 部署完成 =====', 'success');
-                        addLog('Node部署模式，环境变量已生效', 'info');
-                        addLog('✅ Node部署模式 - 在Node部署模式下，环境变量修改后会自动生效，无需重新部署。系统已更新配置', 'success');
+                        addLog(deployPlatform + '部署模式，环境变量已生效', 'info');
+                        addLog('✅ ' + deployPlatform + '部署模式 - 环境变量修改后会自动生效，无需重新部署。系统已更新配置', 'success');
                     }, 150);
                 } else {  
                     // 调用真实的部署API
@@ -678,9 +678,10 @@ async function checkDeployPlatformConfig() {
         const config = await response.json();
         const deployPlatform = config.envs.deployPlatform || 'node';
         
-        // 如果是node部署平台，只需要检查ADMIN_TOKEN
-        if (deployPlatform.toLowerCase() === 'node') {
-            return { success: true, message: 'Node部署平台，仅需配置ADMIN_TOKEN' };
+        // node / loon 均为本地持久化（loon 落 $persistentStore 即时生效），
+        // 不走云部署平台 API，只需要检查ADMIN_TOKEN
+        if (['node', 'loon'].includes(deployPlatform.toLowerCase())) {
+            return { success: true, message: deployPlatform + '部署平台，仅需配置ADMIN_TOKEN' };
         }
         
         // 对于其他部署平台，收集所有缺失的环境变量
@@ -1056,7 +1057,7 @@ function renderValueInput(item) {
                 <div class="ai-apikey-editor">
                     <label>API Key 值</label>
                     <textarea class="form-group" id="text-value" placeholder="请输入 AI API Key" rows="3">\${escapeHtml(value || '')}</textarea>
-                    <div class="form-help">支持 OpenAI 兼容的 API，需配合 AI_BASE_URL 和 AI_MODEL 配置使用</div>
+                    <div class="form-help">支持 OpenAI 兼容接口、System One（Jev）和 Gemini Decision，请同时设置 AI_PROVIDER、AI_BASE_URL 和 AI_MODEL</div>
 
                     <div class="ai-apikey-status" id="ai-apikey-status">
                         <span class="ai-status-icon">\${uiIcon('search')}</span>
@@ -3109,6 +3110,7 @@ async function verifyAiConnection() {
     // 地址与模型始终随请求提交，避免云部署下因未重新部署而取不到新配置；密钥为脱敏值时省略该字段，由服务端使用已保存的密钥
     const isMasked = /^[*]+$/.test(apiKey);
     const payload = {
+        aiProvider: readLocalEnvValue('AI_PROVIDER'),
         aiBaseUrl: readLocalEnvValue('AI_BASE_URL'),
         aiModel: readLocalEnvValue('AI_MODEL')
     };
